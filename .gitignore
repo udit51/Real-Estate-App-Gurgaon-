@@ -1,0 +1,23 @@
+# Secrets & environment
+.env
+.streamlit/secrets.toml
+
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE & OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Uncompressed model (>100 MB GitHub limit; pipeline.pkl.gz is tracked instead)
+pipeline.pkl
+
+# Unrelated / temporary local files
+bim-health-pipeline/
+tmp_test_pd.py
+tmp_test_sim.py

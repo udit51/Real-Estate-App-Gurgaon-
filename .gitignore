@@ -14,8 +14,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Uncompressed model (>100 MB GitHub limit; pipeline.pkl.gz is tracked instead)
+# Uncompressed/legacy pipeline pickles (portable model_portable.npz is tracked instead)
 pipeline.pkl
+pipeline.pkl.gz
 
 # Unrelated / temporary local files
 bim-health-pipeline/

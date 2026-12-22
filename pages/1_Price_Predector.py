@@ -1,6 +1,5 @@
 
-import gzip
-import os
+import json
 import streamlit as st
 import pickle
 import pandas as pd
@@ -17,12 +16,77 @@ def load_data():
 
 
 @st.cache_resource
-def load_pipeline():
-    if os.path.exists('pipeline.pkl.gz'):
-        with gzip.open('pipeline.pkl.gz', 'rb') as file:
-            return pickle.load(file)
-    with open('pipeline.pkl', 'rb') as file:
-        return pickle.load(file)
+def load_portable_model():
+    """Load the pre-exported NumPy/JSON model artifacts for cross-version/OS compatibility."""
+    with open('model_meta.json', 'r', encoding='utf-8') as f:
+        meta = json.load(f)
+    arrays = np.load('model_portable.npz')
+    ordinal_maps = [
+        {val: float(idx) for idx, val in enumerate(cats)}
+        for cats in meta['ordinal_categories']
+    ]
+    ohe_maps = []
+    for cats, drop_i in zip(meta['ohe_categories'], meta['ohe_drop_idx']):
+        kept = [c for idx, c in enumerate(cats) if idx != drop_i]
+        ohe_maps.append((len(kept), {val: idx for idx, val in enumerate(kept)}))
+    return {
+        'num_cols': meta['num_cols'],
+        'cat_cols': meta['cat_cols'],
+        'ohe_cols': meta['ohe_cols'],
+        'ordinal_maps': ordinal_maps,
+        'ohe_maps': ohe_maps,
+        'scaler_mean': arrays['scaler_mean'],
+        'scaler_scale': arrays['scaler_scale'],
+        'children_left': arrays['children_left'],
+        'children_right': arrays['children_right'],
+        'feature': arrays['feature'],
+        'threshold': arrays['threshold'],
+        'value': arrays['value'],
+        'tree_offsets': arrays['tree_offsets'],
+    }
+
+
+def predict_portable(one_df, model):
+    """Run ColumnTransformer + RandomForestRegressor inference in pure NumPy."""
+    x_num = (
+        one_df[model['num_cols']].to_numpy(dtype=np.float64) - model['scaler_mean']
+    ) / model['scaler_scale']
+    x_cat = np.column_stack([
+        [lookup[v] for v in one_df[col].tolist()]
+        for col, lookup in zip(model['cat_cols'], model['ordinal_maps'])
+    ]).astype(np.float64)
+    ohe_parts = []
+    for col, (width, lookup) in zip(model['ohe_cols'], model['ohe_maps']):
+        arr = np.zeros((len(one_df), width), dtype=np.float64)
+        for r_idx, v in enumerate(one_df[col].tolist()):
+            if v in lookup:
+                arr[r_idx, lookup[v]] = 1.0
+        ohe_parts.append(arr)
+
+    X = np.hstack([x_num, x_cat] + ohe_parts).astype(np.float32)
+    lefts = model['children_left']
+    rights = model['children_right']
+    feats = model['feature']
+    threshs = model['threshold']
+    vals = model['value']
+    offsets = model['tree_offsets']
+    n_trees = len(offsets) - 1
+
+    preds = np.empty(len(X), dtype=np.float64)
+    for r in range(len(X)):
+        row = X[r]
+        total = 0.0
+        for t in range(n_trees):
+            off = int(offsets[t])
+            node = 0
+            while lefts[off + node] != -1:
+                if float(row[feats[off + node]]) <= threshs[off + node]:
+                    node = int(lefts[off + node])
+                else:
+                    node = int(rights[off + node])
+            total += vals[off + node]
+        preds[r] = total / n_trees
+    return preds
 
 
 @st.cache_data
@@ -31,7 +95,7 @@ def load_bot_data():
 
 
 df = load_data()
-pipeline = load_pipeline()
+portable_model = load_portable_model()
 
 
 st.header('Enter your inputs')
@@ -71,7 +135,7 @@ if st.button('Predict'):
     one_df = pd.DataFrame(data, columns=columns)
 
     # predict
-    base_price = float(np.expm1(pipeline.predict(one_df))[0])
+    base_price = float(np.expm1(predict_portable(one_df, portable_model))[0])
     low = max(0.0, base_price - 0.22)
     high = base_price + 0.22
 
